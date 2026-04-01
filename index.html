@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sus Frogs — Mint Pad</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐸</text></svg>">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<main class="splash-page">
+
+  <div class="splash-frog" aria-hidden="true">🐸</div>
+
+  <h1 class="splash-title">Sus Frogs</h1>
+
+  <p class="splash-desc">
+    a totally normal minting portal.<br>
+    <span class="nothing">Nothing suspicious here.</span>
+  </p>
+
+  <div class="connect-zone">
+    <button class="btn-sus" type="button" id="connectBtn" disabled>Checking wallet…</button>
+    <p class="connect-hint" id="connectHint">Checking for Peppool wallet…</p>
+  </div>
+
+  <div id="errorMsg" class="msg-error hidden"></div>
+  <p id="installMsg" class="msg-info hidden">
+    Peppool Wallet not detected.
+    <a href="https://peppool.space" target="_blank" rel="noopener">Install it here →</a><br>
+    <span class="install-extra">If it is already installed, open this site over <code>http://localhost</code> (not <code>file://</code>) and reload — many extensions do not inject on local files.</span>
+  </p>
+
+</main>
+
+<footer style="position:fixed;bottom:1rem;width:100%;text-align:center;font-size:.72rem;color:var(--text-dim);letter-spacing:.06em;z-index:1;">
+  powered by pepecoin &amp; peppool
+</footer>
+
+<script>
+  (function () {
+    // Same flow as test.html / WALLET_CONNECT.md: pepecoin#initialized + window.pepecoin.isPeppool
+
+    function isPeppoolReady() {
+      return window.pepecoin && window.pepecoin.isPeppool === true;
+    }
+
+    function waitForInitialized() {
+      return new Promise(function (resolve) {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          window.removeEventListener('pepecoin#initialized', onInit);
+          resolve();
+        }
+        function onInit() {
+          finish();
+        }
+        window.addEventListener('pepecoin#initialized', onInit);
+        queueMicrotask(function () {
+          if (isPeppoolReady()) finish();
+        });
+        var n = 0;
+        var poll = setInterval(function () {
+          n++;
+          if (isPeppoolReady() || n >= 600) {
+            clearInterval(poll);
+            finish();
+          }
+        }, 50);
+      });
+    }
+
+    var connectBtn = document.getElementById('connectBtn');
+    var connectHint = document.getElementById('connectHint');
+    var errorMsg   = document.getElementById('errorMsg');
+    var installMsg = document.getElementById('installMsg');
+
+    var HINT_READY = 'click to connect your Peppool wallet';
+
+    function setConnectUiReady() {
+      connectBtn.disabled = false;
+      connectBtn.textContent = 'Are you Sus?';
+      connectBtn.classList.remove('loading');
+      if (connectHint) {
+        if (window.location.protocol === 'file:' && !isPeppoolReady()) {
+          connectHint.textContent = 'Use http://localhost (not file://) so Peppool can inject.';
+        } else {
+          connectHint.textContent = HINT_READY;
+        }
+      }
+    }
+
+    function probePeppool() {
+      if (!isPeppoolReady()) return;
+      installMsg.classList.add('hidden');
+      if (connectHint) connectHint.textContent = HINT_READY;
+    }
+
+    function showError(msg) {
+      errorMsg.textContent = msg;
+      errorMsg.classList.remove('hidden');
+    }
+
+    function clearMessages() {
+      errorMsg.classList.add('hidden');
+      installMsg.classList.add('hidden');
+      errorMsg.textContent = '';
+    }
+
+    function formatErr(err) {
+      var raw = err && err.message ? err.message : String(err);
+      var lower = raw.toLowerCase();
+      if (lower.includes('receiving end does not exist') || lower.includes('could not establish connection')) {
+        return 'Extension messaging failed (background may be inactive). Reload the Peppool extension on chrome://extensions, then reload this tab and try again.';
+      }
+      if (lower.includes('locked')) {
+        return 'Wallet is locked. Open Peppool Wallet and unlock it, then try again.';
+      }
+      if (lower.includes('not set up') || lower.includes('not configured')) {
+        return 'Wallet not set up in this extension install. Create or import a wallet in the extension popup.';
+      }
+      if (lower.includes('rejected') || lower.includes('reject') || lower.includes('deny')) {
+        return 'Connection cancelled. Click "Are you Sus?" to try again.';
+      }
+      if (lower.includes('approval window was closed')) {
+        return 'Approval window was closed.';
+      }
+      return raw;
+    }
+
+    function setLoading(on) {
+      if (on) {
+        connectBtn.classList.add('loading');
+        connectBtn.textContent = 'Connecting...';
+        connectBtn.disabled = true;
+      } else {
+        connectBtn.classList.remove('loading');
+        connectBtn.textContent = 'Are you Sus?';
+        connectBtn.disabled = false;
+      }
+    }
+
+    connectBtn.addEventListener('click', async function () {
+      clearMessages();
+      if (!isPeppoolReady()) {
+        installMsg.classList.remove('hidden');
+        return;
+      }
+
+      var connectPromise = window.pepecoin.connect();
+      setLoading(true);
+      if (connectHint) {
+        connectHint.textContent = 'Approve the connection in the Peppool extension (toolbar icon).';
+      }
+      try {
+        var result = await connectPromise;
+        var address = result && result.address ? result.address : null;
+        if (!address) throw new Error('No address returned from connect()');
+        sessionStorage.setItem('peppool_address', address);
+        await new Promise(function (r) { setTimeout(r, 300); });
+        window.location.href = 'mint.html';
+      } catch (err) {
+        setLoading(false);
+        if (connectHint) connectHint.textContent = HINT_READY;
+        showError(formatErr(err));
+      }
+    });
+
+    var bootstrapStarted = false;
+    async function bootstrap() {
+      if (bootstrapStarted) return;
+      bootstrapStarted = true;
+
+      await waitForInitialized();
+
+      if (!isPeppoolReady()) {
+        setConnectUiReady();
+        return;
+      }
+
+      try {
+        var st = await window.pepecoin.getConnectionStatus();
+        if (st && st.connected && st.address) {
+          sessionStorage.setItem('peppool_address', st.address);
+          window.location.replace('mint.html');
+          return;
+        }
+      } catch (_) {
+        // Not connected — stay on splash
+      }
+
+      setConnectUiReady();
+    }
+
+    window.addEventListener('pepecoin#initialized', function () { bootstrap(); });
+    queueMicrotask(function () { bootstrap(); });
+
+    window.addEventListener('pepecoin#initialized', probePeppool);
+    window.addEventListener('focus', probePeppool);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) probePeppool();
+    });
+  })();
+</script>
+
+</body>
+</html>

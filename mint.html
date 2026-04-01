@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sus Frogs — Mint Portal</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐸</text></svg>">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div class="mint-page">
+
+  <!-- ── Header ── -->
+  <header class="mint-header">
+    <div class="mint-header-brand">
+      <span class="mint-header-frog" aria-hidden="true">🐸</span>
+      <div class="mint-header-title">
+        Sus Frogs
+        <span>Mint Portal</span>
+      </div>
+    </div>
+    <button class="btn-disconnect" id="disconnectBtn">Disconnect</button>
+  </header>
+
+  <!-- ── Main ── -->
+  <main class="mint-main">
+
+    <!-- Wallet Info Card -->
+    <div class="wallet-card">
+      <div class="wallet-card-header">Wallet Details</div>
+      <div class="wallet-card-body">
+
+        <div class="wallet-row">
+          <span class="wallet-label">Public Address</span>
+          <span class="wallet-value address" id="walletAddress">
+            <span class="shimmer" id="addrShimmer"></span>
+          </span>
+        </div>
+
+        <div class="wallet-row">
+          <span class="wallet-label">Balance</span>
+          <span class="wallet-value balance" id="walletBalance">
+            <span class="shimmer" id="balShimmer" style="width:40%"></span>
+          </span>
+        </div>
+
+        <div class="wallet-row">
+          <span class="wallet-label">Whitelist Status</span>
+          <span class="wallet-value" id="whitelistStatus">
+            <span class="badge badge-checking" id="wlBadge">⌛ Checking...</span>
+          </span>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Action buttons -->
+    <div class="action-row">
+      <button class="btn-my-frogs" disabled>My Sus Frogs</button>
+    </div>
+
+    <!-- Mint section placeholder -->
+    <div class="mint-section">
+      <p class="mint-section-title">Minting</p>
+      <p>Minting functionality coming soon.<br>
+         Stay sus. 🐸</p>
+    </div>
+
+    <div id="errorMsg" class="msg-error hidden"></div>
+
+  </main>
+
+  <footer class="mint-footer">
+    powered by pepecoin &amp; peppool &nbsp;|&nbsp; nothing suspicious here
+  </footer>
+
+</div>
+
+<script>
+  // ══════════════════════════════════════════════════════
+  //  CONFIG — edit these to match your deployment
+  // ══════════════════════════════════════════════════════
+  const CONFIG = {
+    // ordpep server URL for reading address/balance data.
+    // Set to your public ordpep server or leave as localhost
+    // for local development.
+    ORDPEP_API: 'http://127.0.0.1:3080',
+
+    // Add whitelisted Pepecoin addresses here.
+    // Replace with an API call to your backend when ready.
+    WHITELIST: [
+      // 'PExampleWhitelistedAddress1...',
+      // 'PExampleWhitelistedAddress2...',
+    ],
+  };
+
+  // Same Peppool API as test.html / index.html (pepecoin#initialized)
+  function isPeppoolReady() {
+    return window.pepecoin && window.pepecoin.isPeppool === true;
+  }
+
+  function waitForInitialized() {
+    return new Promise(function (resolve) {
+      var done = false;
+      function finish() {
+        if (done) return;
+        done = true;
+        window.removeEventListener('pepecoin#initialized', onInit);
+        resolve();
+      }
+      function onInit() {
+        finish();
+      }
+      window.addEventListener('pepecoin#initialized', onInit);
+      queueMicrotask(function () {
+        if (isPeppoolReady()) finish();
+      });
+      var n = 0;
+      var poll = setInterval(function () {
+        n++;
+        if (isPeppoolReady() || n >= 600) {
+          clearInterval(poll);
+          finish();
+        }
+      }, 50);
+    });
+  }
+
+  // ── UI references ───────────────────────────────────────
+  var walletAddressEl = document.getElementById('walletAddress');
+  var walletBalanceEl = document.getElementById('walletBalance');
+  var wlBadgeEl       = document.getElementById('wlBadge');
+  var disconnectBtn   = document.getElementById('disconnectBtn');
+  var errorMsgEl      = document.getElementById('errorMsg');
+  var addrShimmer     = document.getElementById('addrShimmer');
+  var balShimmer      = document.getElementById('balShimmer');
+
+  function showError(msg) {
+    errorMsgEl.textContent = msg;
+    errorMsgEl.classList.remove('hidden');
+  }
+
+  function formatPEP(ribbits) {
+    var pep = ribbits / 100000000;
+    return pep.toLocaleString('en-US', { maximumFractionDigits: 4 }) + ' PEP';
+  }
+
+  // ── Fetch balance from ordpep API ────────────────────────
+  async function fetchBalance(address) {
+    try {
+      var res = await fetch(
+        CONFIG.ORDPEP_API + '/address/' + address,
+        { headers: { 'Accept': 'application/json' } }
+      );
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var data = await res.json();
+
+      if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+        var total = data.outputs.reduce(function (sum, o) { return sum + (o.value || 0); }, 0);
+        return formatPEP(total);
+      }
+      if (typeof data.balance === 'number') return formatPEP(data.balance);
+      if (typeof data.balance === 'string') return data.balance + ' PEP';
+      return 'N/A';
+    } catch (err) {
+      console.warn('Balance fetch failed:', err.message);
+      return 'N/A (ordpep API unreachable)';
+    }
+  }
+
+  // ── Whitelist check ──────────────────────────────────────
+  function checkWhitelist(address) {
+    if (CONFIG.WHITELIST.length === 0) {
+      return { listed: null, label: '— Not configured' };
+    }
+    var listed = CONFIG.WHITELIST.includes(address);
+    return { listed: listed, label: listed ? '✓ Whitelisted' : '✗ Not Whitelisted' };
+  }
+
+  // ── Populate wallet details ──────────────────────────────
+  async function loadWalletDetails(address) {
+    addrShimmer.remove();
+    walletAddressEl.title = address;
+    walletAddressEl.textContent = address;
+
+    var balance = await fetchBalance(address);
+    balShimmer.remove();
+    walletBalanceEl.textContent = balance;
+
+    var wl = checkWhitelist(address);
+    wlBadgeEl.textContent = wl.label;
+    wlBadgeEl.className = 'badge ' + (
+      wl.listed === true  ? 'badge-yes'     :
+      wl.listed === false ? 'badge-no'      :
+                            'badge-checking'
+    );
+  }
+
+  // ── Disconnect ───────────────────────────────────────────
+  disconnectBtn.addEventListener('click', async function () {
+    disconnectBtn.disabled = true;
+    disconnectBtn.textContent = 'Disconnecting...';
+    try {
+      if (isPeppoolReady()) await window.pepecoin.disconnect();
+    } catch (err) {
+      console.warn('Disconnect error:', err);
+    }
+    sessionStorage.removeItem('peppool_address');
+    window.location.replace('index.html');
+  });
+
+  // ── Init ─────────────────────────────────────────────────
+  var initStarted = false;
+  async function init() {
+    if (initStarted) return;
+    initStarted = true;
+
+    await waitForInitialized();
+
+    if (!isPeppoolReady()) {
+      window.location.replace('index.html');
+      return;
+    }
+
+    var address;
+
+    try {
+      var st = await window.pepecoin.getConnectionStatus();
+      if (st && st.connected && st.address) {
+        address = st.address;
+      }
+    } catch (_) {}
+
+    if (!address) {
+      address = sessionStorage.getItem('peppool_address');
+    }
+
+    if (!address) {
+      window.location.replace('index.html');
+      return;
+    }
+
+    sessionStorage.setItem('peppool_address', address);
+    await loadWalletDetails(address);
+  }
+
+  window.addEventListener('pepecoin#initialized', function () { init(); });
+  queueMicrotask(function () { init(); });
+</script>
+
+</body>
+</html>
